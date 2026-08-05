@@ -24,6 +24,9 @@
 .DS_Store
 *.pem
 .claude/
+.wrangler/
+.open-next/
+.dev.vars
 
 # debug
 npm-debug.log*

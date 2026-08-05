@@ -1,6 +1,7 @@
 import { SignJWT, jwtVerify } from "jose";
 import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 const SESSION_COOKIE = "session";
 // 訪談結論：session 有效期「越久越好」，採用技術上可行的長效期（1 年），
@@ -8,7 +9,13 @@ const SESSION_COOKIE = "session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
 function getSecret() {
-  const secret = process.env.JWT_SECRET;
+  let secret = process.env.JWT_SECRET;
+  try {
+    const env = getCloudflareContext().env as { JWT_SECRET?: string };
+    secret = env.JWT_SECRET ?? secret;
+  } catch {
+    // Local Next.js development has no Cloudflare request context.
+  }
   if (!secret) throw new Error("JWT_SECRET is not set");
   return new TextEncoder().encode(secret);
 }
