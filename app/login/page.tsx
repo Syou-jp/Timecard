@@ -37,7 +37,7 @@ export default function LoginPage() {
       <h1 className="mb-8 text-center text-2xl font-bold">タイムカード ログイン</h1>
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <label className="flex flex-col gap-1 text-sm text-gray-600">
-          ID
+          アカウント
           <input
             className="rounded-lg border border-gray-300 px-4 py-3 text-lg"
             type="text"
