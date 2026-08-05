@@ -1,10 +1,11 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "timecard",
-  "main": ".open-next/worker.js",
+  "main": "custom-worker.js",
   "compatibility_date": "2026-08-05",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  "preview_urls": false,
   "observability": { "enabled": true },
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "d1_databases": [
@@ -12,6 +13,26 @@
       "binding": "timecard_db",
       "database_name": "timecard-db",
       "database_id": "9dcc476e-a90c-40cf-9589-9a46fac7d64a"
+    }
+  ],
+  "services": [
+    {
+      "binding": "PASSWORD_SERVICE",
+      "service": "timecard-password-service"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "PASSWORD_VERIFIER",
+        "class_name": "PasswordVerifier"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["PasswordVerifier"]
     }
   ]
 }

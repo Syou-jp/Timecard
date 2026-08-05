@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/guard";
 import { allowedNextTypes, deriveStatus, isPunchType } from "@/lib/punch-types";
 import { nearestStoreId } from "@/lib/nearest-store";
 import { jstDayRange } from "@/lib/date";
+import { getD1 } from "@/lib/d1";
+import { findPunchRecord, listPunchRecords } from "@/lib/d1-records";
+import { createId, sqliteDateToIso, StoreRow, toSqliteDate } from "@/lib/d1-utils";
 
 export async function GET() {
   const auth = await requireSession();
@@ -13,23 +15,19 @@ export async function GET() {
   }
 
   const employeeId = auth.session.sub;
+  const db = getD1();
   const [lastRecord, employee] = await Promise.all([
-    prisma.punchRecord.findFirst({
-      where: { employeeId },
-      orderBy: { timestamp: "desc" },
-    }),
-    prisma.employee.findUnique({
-      where: { id: employeeId },
-      include: { currentStore: true },
-    }),
+    db.prepare(`SELECT type FROM "PunchRecord" WHERE employeeId = ?1
+      ORDER BY datetime(timestamp) DESC LIMIT 1`).bind(employeeId).first<{ type: string }>(),
+    db.prepare(`SELECT e.name, e.locationUpdatedAt, s.name AS currentStoreName
+      FROM "Employee" e LEFT JOIN "Store" s ON s.id = e.currentStoreId
+      WHERE e.id = ?1`).bind(employeeId).first<{
+        name: string; locationUpdatedAt: string | null; currentStoreName: string | null;
+      }>(),
   ]);
 
   const { start, end } = jstDayRange();
-  const todayRecords = await prisma.punchRecord.findMany({
-    where: { employeeId, timestamp: { gte: start, lte: end } },
-    orderBy: { timestamp: "asc" },
-    include: { store: true },
-  });
+  const todayRecords = await listPunchRecords(db, { employeeId, start, end }, "asc");
 
   const status = deriveStatus(
     lastRecord && isPunchType(lastRecord.type) ? lastRecord.type : null
@@ -39,8 +37,8 @@ export async function GET() {
     status,
     allowedTypes: allowedNextTypes(status),
     todayRecords,
-    currentStoreName: employee?.currentStore?.name ?? null,
-    locationUpdatedAt: employee?.locationUpdatedAt ?? null,
+    currentStoreName: employee?.currentStoreName ?? null,
+    locationUpdatedAt: sqliteDateToIso(employee?.locationUpdatedAt),
     employeeName: employee?.name ?? null,
   });
 }
@@ -64,10 +62,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "不正な打刻種別です" }, { status: 400 });
   }
 
-  const lastRecord = await prisma.punchRecord.findFirst({
-    where: { employeeId },
-    orderBy: { timestamp: "desc" },
-  });
+  const db = getD1();
+  const lastRecord = await db.prepare(`SELECT type FROM "PunchRecord" WHERE employeeId = ?1
+    ORDER BY datetime(timestamp) DESC LIMIT 1`).bind(employeeId).first<{ type: string }>();
   const status = deriveStatus(
     lastRecord && isPunchType(lastRecord.type) ? lastRecord.type : null
   );
@@ -82,35 +79,26 @@ export async function POST(req: NextRequest) {
   let storeId: string | null = null;
   const hasGps = typeof latitude === "number" && typeof longitude === "number";
   if (hasGps) {
-    const stores = await prisma.store.findMany();
+    const stores = (await db.prepare('SELECT * FROM "Store"').all<StoreRow>()).results;
     storeId = nearestStoreId(stores, latitude as number, longitude as number);
   }
 
-  const record = await prisma.punchRecord.create({
-    data: {
-      employeeId,
-      type,
-      timestamp: new Date(),
-      latitude: latitude ?? null,
-      longitude: longitude ?? null,
-      storeId,
-    },
-    include: { store: true },
-  });
+  const recordId = createId("punch");
+  const now = toSqliteDate(new Date());
+  await db.prepare(`
+    INSERT INTO "PunchRecord" (id, employeeId, type, timestamp, latitude, longitude, storeId, createdAt)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4)`)
+    .bind(recordId, employeeId, type, now, latitude ?? null, longitude ?? null, storeId).run();
 
   // 打刻時に GPS が取れていれば「現在地」も一緒に更新する
   // （取れなかった場合は前回までの現在地をそのまま残す）
   if (hasGps) {
-    await prisma.employee.update({
-      where: { id: employeeId },
-      data: {
-        currentStoreId: storeId,
-        currentLatitude: latitude,
-        currentLongitude: longitude,
-        locationUpdatedAt: new Date(),
-      },
-    });
+    await db.prepare(`
+      UPDATE "Employee" SET currentStoreId = ?1, currentLatitude = ?2,
+        currentLongitude = ?3, locationUpdatedAt = ?4, updatedAt = ?4
+      WHERE id = ?5`).bind(storeId, latitude, longitude, now, employeeId).run();
   }
+  const record = await findPunchRecord(db, recordId);
 
   return NextResponse.json({ ok: true, record });
 }

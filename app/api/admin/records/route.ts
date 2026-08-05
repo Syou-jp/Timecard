@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/guard";
 import { isPunchType } from "@/lib/punch-types";
+import { getD1 } from "@/lib/d1";
+import { findPunchRecord, listPunchRecords } from "@/lib/d1-records";
+import { createId, toSqliteDate } from "@/lib/d1-utils";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAdmin();
@@ -13,25 +15,12 @@ export async function GET(req: NextRequest) {
   const employeeId = searchParams.get("employeeId");
   const storeId = searchParams.get("storeId");
 
-  const where: {
-    employeeId?: string;
-    storeId?: string;
-    timestamp?: { gte?: Date; lte?: Date };
-  } = {};
-  if (employeeId) where.employeeId = employeeId;
-  if (storeId) where.storeId = storeId;
-  if (startParam || endParam) {
-    where.timestamp = {};
-    if (startParam) where.timestamp.gte = new Date(`${startParam}T00:00:00+09:00`);
-    if (endParam) where.timestamp.lte = new Date(`${endParam}T23:59:59.999+09:00`);
-  }
-
-  const records = await prisma.punchRecord.findMany({
-    where,
-    orderBy: { timestamp: "desc" },
-    include: { store: true, employee: true },
-    take: 500,
-  });
+  const records = await listPunchRecords(getD1(), {
+    employeeId,
+    storeId,
+    start: startParam ? new Date(`${startParam}T00:00:00+09:00`) : null,
+    end: endParam ? new Date(`${endParam}T23:59:59.999+09:00`) : null,
+  }, "desc", 500);
 
   return NextResponse.json({ records });
 }
@@ -52,27 +41,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "入力内容が不正です" }, { status: 400 });
   }
 
-  const record = await prisma.punchRecord.create({
-    data: {
-      employeeId,
-      type,
-      timestamp: new Date(timestamp),
-      storeId: storeId ?? null,
-      latitude: null,
-      longitude: null,
-    },
-  });
-
-  await prisma.punchEditAudit.create({
-    data: {
-      punchRecordId: record.id,
-      editedBy: auth.session.sub,
-      fieldName: "*",
-      oldValue: null,
-      newValue: JSON.stringify({ employeeId, type, timestamp, storeId }),
-      changeType: "create",
-    },
-  });
+  const parsedTimestamp = new Date(timestamp);
+  if (Number.isNaN(parsedTimestamp.getTime())) {
+    return NextResponse.json({ error: "日時が正しくありません" }, { status: 400 });
+  }
+  const db = getD1();
+  const recordId = createId("punch");
+  const auditId = createId("audit");
+  const now = toSqliteDate(new Date());
+  await db.prepare(`INSERT INTO "PunchRecord"
+      (id, employeeId, type, timestamp, latitude, longitude, storeId, createdAt)
+      VALUES (?1, ?2, ?3, ?4, NULL, NULL, ?5, ?6)`)
+      .bind(recordId, employeeId, type, toSqliteDate(parsedTimestamp), storeId ?? null, now).run();
+  await db.prepare(`INSERT INTO "PunchEditAudit"
+      (id, punchRecordId, editedBy, editedAt, fieldName, oldValue, newValue, changeType)
+      VALUES (?1, ?2, ?3, ?4, '*', NULL, ?5, 'create')`)
+      .bind(auditId, recordId, auth.session.sub, now, JSON.stringify({ employeeId, type, timestamp, storeId })).run();
+  const record = await findPunchRecord(db, recordId);
 
   return NextResponse.json({ ok: true, record });
 }

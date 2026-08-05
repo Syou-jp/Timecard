@@ -1,5 +1,4 @@
 import { SignJWT, jwtVerify } from "jose";
-import bcrypt from "bcryptjs";
 import { cookies } from "next/headers";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
@@ -9,7 +8,7 @@ const SESSION_COOKIE = "session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
 function getSecret() {
-  let secret = process.env.JWT_SECRET;
+  let secret = typeof process !== "undefined" ? process.env.JWT_SECRET : undefined;
   try {
     const env = getCloudflareContext().env as { JWT_SECRET?: string };
     secret = env.JWT_SECRET ?? secret;
@@ -25,14 +24,6 @@ export type SessionPayload = {
   role: "employee" | "admin";
   name: string;
 };
-
-export async function hashPassword(password: string) {
-  return bcrypt.hash(password, 10);
-}
-
-export async function verifyPassword(password: string, hash: string) {
-  return bcrypt.compare(password, hash);
-}
 
 export async function createSessionToken(payload: SessionPayload) {
   return new SignJWT(payload)

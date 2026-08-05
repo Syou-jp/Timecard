@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/guard";
 import { isPunchType } from "@/lib/punch-types";
+import { getD1 } from "@/lib/d1";
+import { findPunchRecord } from "@/lib/d1-records";
+import { createId, sqliteDateToIso, toSqliteDate } from "@/lib/d1-utils";
 
 export async function PATCH(
   req: NextRequest,
@@ -11,7 +13,8 @@ export async function PATCH(
   if (!auth.ok) return auth.response;
   const { id } = await params;
 
-  const existing = await prisma.punchRecord.findUnique({ where: { id } });
+  const db = getD1();
+  const existing = await findPunchRecord(db, id);
   if (!existing) {
     return NextResponse.json({ error: "見つかりません" }, { status: 404 });
   }
@@ -23,31 +26,39 @@ export async function PATCH(
     storeId?: string | null;
   };
 
-  const updates: { type?: string; timestamp?: Date; storeId?: string | null } = {};
+  const assignments: string[] = [];
+  const values: (string | null)[] = [];
   const auditEntries: { fieldName: string; oldValue: string | null; newValue: string | null }[] = [];
 
   if (type !== undefined && type !== existing.type) {
     if (!isPunchType(type)) {
       return NextResponse.json({ error: "不正な打刻種別です" }, { status: 400 });
     }
-    updates.type = type;
+    assignments.push(`type = ?${values.length + 1}`);
+    values.push(type);
     auditEntries.push({ fieldName: "type", oldValue: existing.type, newValue: type });
   }
 
   if (timestamp !== undefined) {
     const newTs = new Date(timestamp);
-    if (newTs.getTime() !== existing.timestamp.getTime()) {
-      updates.timestamp = newTs;
+    if (Number.isNaN(newTs.getTime())) {
+      return NextResponse.json({ error: "日時が正しくありません" }, { status: 400 });
+    }
+    const existingTimestamp = new Date(existing.timestamp as string);
+    if (newTs.getTime() !== existingTimestamp.getTime()) {
+      assignments.push(`timestamp = ?${values.length + 1}`);
+      values.push(toSqliteDate(newTs));
       auditEntries.push({
         fieldName: "timestamp",
-        oldValue: existing.timestamp.toISOString(),
+        oldValue: existingTimestamp.toISOString(),
         newValue: newTs.toISOString(),
       });
     }
   }
 
   if (storeId !== undefined && storeId !== existing.storeId) {
-    updates.storeId = storeId;
+    assignments.push(`storeId = ?${values.length + 1}`);
+    values.push(storeId);
     auditEntries.push({
       fieldName: "storeId",
       oldValue: existing.storeId,
@@ -59,18 +70,17 @@ export async function PATCH(
     return NextResponse.json({ ok: true, record: existing });
   }
 
-  const record = await prisma.punchRecord.update({ where: { id }, data: updates });
-
-  await prisma.punchEditAudit.createMany({
-    data: auditEntries.map((e) => ({
-      punchRecordId: id,
-      editedBy: auth.session.sub,
-      fieldName: e.fieldName,
-      oldValue: e.oldValue,
-      newValue: e.newValue,
-      changeType: "update",
-    })),
-  });
+  values.push(id);
+  await db.prepare(`UPDATE "PunchRecord" SET ${assignments.join(", ")} WHERE id = ?${values.length}`)
+    .bind(...values).run();
+  const editedAt = toSqliteDate(new Date());
+  for (const entry of auditEntries) {
+    await db.prepare(`INSERT INTO "PunchEditAudit"
+      (id, punchRecordId, editedBy, editedAt, fieldName, oldValue, newValue, changeType)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'update')`)
+      .bind(createId("audit"), id, auth.session.sub, editedAt, entry.fieldName, entry.oldValue, entry.newValue).run();
+  }
+  const record = await findPunchRecord(db, id);
 
   return NextResponse.json({ ok: true, record });
 }
@@ -83,12 +93,20 @@ export async function GET(
   if (!auth.ok) return auth.response;
   const { id } = await params;
 
-  const record = await prisma.punchRecord.findUnique({
-    where: { id },
-    include: { store: true, employee: true, edits: { orderBy: { editedAt: "desc" } } },
-  });
+  const db = getD1();
+  const record = await findPunchRecord(db, id);
   if (!record) {
     return NextResponse.json({ error: "見つかりません" }, { status: 404 });
   }
-  return NextResponse.json({ record });
+  const auditResult = await db.prepare(`SELECT * FROM "PunchEditAudit"
+    WHERE punchRecordId = ?1 ORDER BY datetime(editedAt) DESC`).bind(id).all<{
+      id: string; punchRecordId: string; editedBy: string; editedAt: string;
+      fieldName: string; oldValue: string | null; newValue: string | null; changeType: string;
+    }>();
+  return NextResponse.json({
+    record: {
+      ...record,
+      edits: auditResult.results.map((entry) => ({ ...entry, editedAt: sqliteDateToIso(entry.editedAt) })),
+    },
+  });
 }

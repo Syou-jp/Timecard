@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireSession } from "@/lib/guard";
+import { getD1 } from "@/lib/d1";
+import { listPunchRecords } from "@/lib/d1-records";
 
 export async function GET(req: NextRequest) {
   const auth = await requireSession();
@@ -13,19 +14,10 @@ export async function GET(req: NextRequest) {
   const startParam = searchParams.get("start");
   const endParam = searchParams.get("end");
 
-  const where: { employeeId: string; timestamp?: { gte?: Date; lte?: Date } } = {
+  const records = await listPunchRecords(getD1(), {
     employeeId: auth.session.sub,
-  };
-  if (startParam || endParam) {
-    where.timestamp = {};
-    if (startParam) where.timestamp.gte = new Date(`${startParam}T00:00:00+09:00`);
-    if (endParam) where.timestamp.lte = new Date(`${endParam}T23:59:59.999+09:00`);
-  }
-
-  const records = await prisma.punchRecord.findMany({
-    where,
-    orderBy: { timestamp: "desc" },
-    include: { store: true },
+    start: startParam ? new Date(`${startParam}T00:00:00+09:00`) : null,
+    end: endParam ? new Date(`${endParam}T23:59:59.999+09:00`) : null,
   });
 
   return NextResponse.json({ records });
