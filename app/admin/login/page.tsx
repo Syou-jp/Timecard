@@ -37,14 +37,15 @@ export default function AdminLoginPage() {
       <h1 className="mb-8 text-center text-2xl font-bold">管理者ログイン</h1>
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <label className="flex flex-col gap-1 text-sm text-gray-600">
-          電話番号
+          ID
           <input
             className="rounded-lg border border-gray-300 px-4 py-3 text-lg"
-            type="tel"
+            type="text"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
             required
             autoFocus
+            autoComplete="username"
           />
         </label>
         <label className="flex flex-col gap-1 text-sm text-gray-600">
