@@ -1,0 +1,101 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// PunchType (SQLite 不支援 enum，以 string 儲存，值域見 src/lib/punch-types.ts):
+// CLOCK_IN(出勤) | CLOCK_OUT(退勤) | BREAK_START(休憩入り) | BREAK_END(休憩戻り) | OUT_START(外出) | OUT_END(外出戻り)
+
+model Admin {
+  id           String   @id @default(cuid())
+  phone        String   @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime @default(now())
+}
+
+model Employee {
+  id           String   @id @default(cuid())
+  phone        String   @unique
+  passwordHash String
+  name         String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // 打刻とは独立した「現在地」。打刻時、または位置更新ボタンで更新される。
+  // 状況ボードの所在店はここを参照する（最後の打刻店ではない）。
+  currentStoreId     String?
+  currentLatitude    Float?
+  currentLongitude   Float?
+  locationUpdatedAt  DateTime?
+
+  currentStore  Store?          @relation("EmployeeCurrentStore", fields: [currentStoreId], references: [id])
+  punchRecords  PunchRecord[]
+  shiftSchedule ShiftSchedule[]
+}
+
+model Store {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  latitude  Float
+  longitude Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  punchRecords     PunchRecord[]
+  currentEmployees Employee[]    @relation("EmployeeCurrentStore")
+}
+
+model PunchRecord {
+  id         String    @id @default(cuid())
+  employeeId String
+  type       String
+  timestamp  DateTime
+
+  // GPS captured at punch time; null when permission denied/skipped
+  latitude  Float?
+  longitude Float?
+
+  // nearest-store match derived from latitude/longitude; null = 不明
+  storeId String?
+
+  createdAt DateTime @default(now())
+
+  employee Employee          @relation(fields: [employeeId], references: [id])
+  store    Store?            @relation(fields: [storeId], references: [id])
+  edits    PunchEditAudit[]
+
+  @@index([employeeId, timestamp])
+}
+
+// M7: 手動修改／補登的完整稽核軌跡，僅可新增、不可刪除或再次修改
+model PunchEditAudit {
+  id            String   @id @default(cuid())
+  punchRecordId String
+  editedBy      String // 目前只有一位管理員，記錄其 Admin.id
+  editedAt      DateTime @default(now())
+  fieldName     String
+  oldValue      String?
+  newValue      String?
+  changeType    String // "create" | "update"
+
+  punchRecord PunchRecord @relation(fields: [punchRecordId], references: [id])
+}
+
+// C1: 為未來排班表功能預留的基本欄位，本版不開發對應 UI/邏輯
+model ShiftSchedule {
+  id         String   @id @default(cuid())
+  employeeId String
+  date       DateTime
+  shiftCode  String?
+  createdAt  DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id])
+
+  @@index([employeeId, date])
+}
