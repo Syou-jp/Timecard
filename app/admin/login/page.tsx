@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -66,6 +67,9 @@ export default function AdminLoginPage() {
         >
           {loading ? "ログイン中..." : "ログイン"}
         </button>
+        <Link href="/login" className="text-center text-sm text-gray-500 underline">
+          従業員ログインはこちら
+        </Link>
       </form>
     </main>
   );
